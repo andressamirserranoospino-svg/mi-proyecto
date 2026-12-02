@@ -1,0 +1,1161 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Maqueta 3D Interactiva - Sistema Control PM10/PM2.5 Santa Rita</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; font-family: 'Inter', sans-serif; }
+    body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background-color: #161b22; }
+    #canvas-container { position: relative; width: 100%; height: 100%; }
+    canvas { display: block; width: 100%; height: 100%; outline: none; }
+
+    /* Etiquetas 3D flotantes sobre el lienzo */
+    .label-3d {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      pointer-events: auto;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(251, 146, 60, 0.75);
+      color: #f8fafc;
+      padding: 2px 7px;
+      border-radius: 9999px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.45);
+      transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+      user-select: none;
+    }
+    .label-3d:hover, .label-3d.active {
+      background: #ea580c;
+      border-color: #ffffff;
+      transform: translate(-50%, -50%) scale(1.1);
+      z-index: 30;
+    }
+    .label-num {
+      background: #f97316;
+      color: #0f172a;
+      font-weight: 700;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+    }
+    .label-3d:hover .label-num, .label-3d.active .label-num {
+      background: #ffffff;
+      color: #ea580c;
+    }
+
+    /* Scrollbar personalizado para panel lateral */
+    ::-webkit-scrollbar { width: 5px; }
+    ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.4); }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.4); border-radius: 4px; }
+  </style>
+  <!-- Importmap para Three.js y OrbitControls -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body class="text-slate-100">
+
+<div id="canvas-container">
+  <!-- Contenedor de etiquetas proyectadas en 2D -->
+  <div id="labels-layer" class="absolute inset-0 pointer-events-none overflow-hidden z-10"></div>
+
+  <!-- Encabezado superior flotante -->
+  <div class="absolute top-3 left-3 right-3 md:right-auto md:max-w-xl z-20 bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-xl p-3.5 shadow-2xl">
+    <div class="flex items-start justify-between gap-3">
+      <div>
+        <span class="inline-block px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-400 border border-amber-500/40 rounded-md mb-1">
+          Prototipo Conceptual 3D • Escala 1:1
+        </span>
+        <h1 class="text-sm sm:text-base font-bold text-white leading-tight">
+          Sistema Integrado de Control de Material Particulado (PM10 / PM2.5)
+        </h1>
+        <p class="text-xs text-slate-400 mt-0.5">
+          Cantera Agregados Antioquia — Barrio Santa Rita, Bello (Antioquia)
+        </p>
+      </div>
+      <button id="toggle-panel-btn" class="p-2 bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg text-xs font-medium text-slate-200 shrink-0 transition">
+        Controles
+      </button>
+    </div>
+
+    <!-- Barra de estado de la animación en vivo -->
+    <div class="mt-2.5 pt-2.5 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div class="flex items-center gap-2">
+        <span id="phase-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+        <span class="text-slate-300 font-medium">Fase actual:</span>
+        <span id="phase-label" class="text-amber-300 font-semibold">1. Cargue bajo campana</span>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button id="btn-play-pause" class="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-semibold transition">
+          Pausar
+        </button>
+        <button id="btn-force-wash" class="px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white font-semibold transition" title="Activar aspersores 4-6 bar manualmente">
+          💦 Lavado: Auto
+        </button>
+        <button id="btn-speed" class="px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-medium transition">
+          1.0x
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Panel lateral derecho colapsable -->
+  <aside id="side-panel" class="absolute top-3 right-3 bottom-3 w-80 max-w-[92vw] z-20 bg-slate-900/92 backdrop-blur-md border border-slate-700/80 rounded-xl p-4 shadow-2xl flex flex-col gap-4 overflow-y-auto transition-transform duration-300">
+    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+      <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">Vistas de Cámara</h2>
+      <button id="close-panel-btn" class="text-slate-400 hover:text-white text-sm px-1.5 py-0.5 rounded">✕</button>
+    </div>
+
+    <!-- Botones de cámara rápida -->
+    <div class="grid grid-cols-1 gap-1.5">
+      <button data-cam="se" class="cam-btn text-left px-3 py-2 rounded-lg bg-amber-600/20 border border-amber-500/50 text-amber-200 text-xs font-semibold hover:bg-amber-600/30 transition">
+        Vista General Isométrica (SE)
+      </button>
+      <button data-cam="cargue" class="cam-btn text-left px-3 py-2 rounded-lg bg-slate-800/90 border border-slate-700 text-slate-200 text-xs font-medium hover:bg-slate-700 transition">
+        1. Zona de Cargue y Filtro Baghouse
+      </button>
+      <button data-cam="lavado" class="cam-btn text-left px-3 py-2 rounded-lg bg-slate-800/90 border border-slate-700 text-slate-200 text-xs font-medium hover:bg-slate-700 transition">
+        2. Lavado de Llantas y Sedimentador
+      </button>
+      <button data-cam="control" class="cam-btn text-left px-3 py-2 rounded-lg bg-slate-800/90 border border-slate-700 text-slate-200 text-xs font-medium hover:bg-slate-700 transition">
+        3. Control IoT, Inspección y Salida
+      </button>
+      <button data-cam="top" class="cam-btn text-left px-3 py-2 rounded-lg bg-slate-800/90 border border-slate-700 text-slate-200 text-xs font-medium hover:bg-slate-700 transition">
+        Vista en Planta (Superior 2D/3D)
+      </button>
+    </div>
+
+    <!-- Interruptores de visualización -->
+    <div class="border-t border-slate-800 pt-3">
+      <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300 mb-2.5">Capas y Visualización</h2>
+      <div class="space-y-2 text-xs">
+        <label class="flex items-center justify-between cursor-pointer bg-slate-800/60 px-3 py-2 rounded-lg border border-slate-700/60">
+          <span class="text-slate-200">Etiquetas de equipos (1-20)</span>
+          <input id="chk-labels" type="checkbox" checked class="accent-amber-500 w-4 h-4 rounded">
+        </label>
+        <label class="flex items-center justify-between cursor-pointer bg-slate-800/60 px-3 py-2 rounded-lg border border-slate-700/60">
+          <span class="text-slate-200">Transparencia de carcasas</span>
+          <input id="chk-transp" type="checkbox" checked class="accent-amber-500 w-4 h-4 rounded">
+        </label>
+        <label class="flex items-center justify-between cursor-pointer bg-slate-800/60 px-3 py-2 rounded-lg border border-slate-700/60">
+          <span class="text-slate-200">Flechas de flujo vehicular</span>
+          <input id="chk-arrows" type="checkbox" checked class="accent-amber-500 w-4 h-4 rounded">
+        </label>
+      </div>
+    </div>
+
+    <!-- Ficha técnica del estudio -->
+    <div class="border-t border-slate-800 pt-3">
+      <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300 mb-2">Parámetros del Estudio Técnico</h2>
+      <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-3 space-y-1.5 text-[11px] text-slate-300">
+        <div class="flex justify-between"><span class="text-slate-400">Capacidad diseño:</span><span class="font-semibold text-white">45 volquetas/día (P50)</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">Máxima instalada:</span><span class="font-semibold text-white">22.500 volquetas/año</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">Caudal extracción:</span><span class="font-semibold text-sky-300">10.800 m³/h (Ø450 mm)</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">Eficiencia filtro:</span><span class="font-semibold text-emerald-400">99% (69.3% neta cargue)</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">Presión aspersión:</span><span class="font-semibold text-cyan-300">4 – 6 bar (12 boquillas)</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">Reducción PM global:</span><span class="font-semibold text-amber-400">~34% (cumpl. 90%)</span></div>
+      </div>
+    </div>
+
+    <!-- Listado rápido de subsistemas -->
+    <div class="border-t border-slate-800 pt-3">
+      <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300 mb-2">Índice de Equipos (Clic para ubicar)</h2>
+      <div id="equipment-list" class="space-y-1 text-[11px]"></div>
+    </div>
+  </aside>
+
+  <!-- Tarjeta flotante de detalle del componente seleccionado -->
+  <div id="info-card" class="hidden absolute bottom-4 left-4 z-20 w-80 max-w-[90vw] bg-slate-900/95 backdrop-blur-md border border-amber-500/70 rounded-xl p-4 shadow-2xl">
+    <div class="flex items-start justify-between gap-2">
+      <div>
+        <span id="card-subsys" class="text-[10px] font-bold uppercase tracking-wider text-amber-400">Subsistema</span>
+        <h3 id="card-title" class="text-sm font-bold text-white mt-0.5">[1] Campana de captación</h3>
+      </div>
+      <button id="close-card-btn" class="text-slate-400 hover:text-white text-sm px-1">✕</button>
+    </div>
+    <p id="card-desc" class="text-xs text-slate-300 mt-2 leading-relaxed">
+      Descripción técnica del componente.
+    </p>
+  </div>
+
+  <!-- Ayuda inferior de controles de ratón -->
+  <div class="hidden sm:flex items-center gap-3 absolute bottom-3 left-1/2 -translate-x-1/2 z-10 bg-slate-900/80 border border-slate-700/70 px-3.5 py-1.5 rounded-full text-[11px] text-slate-300 pointer-events-none">
+    <span>🖱️ Clic izq: Rotar</span>
+    <span>•</span>
+    <span>Clic der: Desplazar</span>
+    <span>•</span>
+    <span>Rueda: Zoom</span>
+    <span>•</span>
+    <span>Clic en equipo/número: Inspeccionar</span>
+  </div>
+</div>
+
+<script type="module">
+  import * as THREE from 'three';
+  import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+  // =========================================================================
+  // 1. CONFIGURACIÓN DE ESCENA, CÁMARA Y RENDERIZADOR
+  // =========================================================================
+  const container = document.getElementById('canvas-container');
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x1b2129);
+  scene.fog = new THREE.FogExp2(0x1b2129, 0.0045);
+
+  const camera = new THREE.PerspectiveCamera(42, container.clientWidth / container.clientHeight, 0.1, 500);
+  // Posición inicial equivalente a la vista SE Isometric del modelo
+  camera.position.set(16, 36, 48);
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.setSize(container.clientWidth, container.clientHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.08;
+  container.appendChild(renderer.domElement);
+
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.06;
+  controls.target.set(20, 1.5, 0);
+  controls.maxPolarAngle = Math.PI / 2 - 0.02; // Evita atravesar el suelo por debajo
+
+  // Iluminación realista de exterior industrial
+  const hemiLight = new THREE.HemisphereLight(0xf8fafc, 0x334155, 0.85);
+  hemiLight.position.set(0, 50, 0);
+  scene.add(hemiLight);
+
+  const dirLight = new THREE.DirectionalLight(0xffffff, 1.65);
+  dirLight.position.set(35, 55, 38);
+  dirLight.castShadow = true;
+  dirLight.shadow.mapSize.width = 2048;
+  dirLight.shadow.mapSize.height = 2048;
+  dirLight.shadow.camera.near = 5;
+  dirLight.shadow.camera.far = 160;
+  const dShadow = 42;
+  dirLight.shadow.camera.left = -dShadow;
+  dirLight.shadow.camera.right = dShadow;
+  dirLight.shadow.camera.top = dShadow;
+  dirLight.shadow.camera.bottom = -dShadow;
+  dirLight.shadow.bias = -0.0005;
+  scene.add(dirLight);
+
+  // =========================================================================
+  // 2. SISTEMA DE COORDENADAS CAD -> THREE.JS
+  // En Python/AutoCAD: X = avance (+X), Y = ancho lateral, Z = altura (+Z)
+  // En Three.js:       X = avance (+X), Y = altura (+Z_cad), Z = -Y_cad
+  // =========================================================================
+  const PV = 0.12;
+  const PLAT = 0.28;
+  const XC = 2.3;
+
+  // Materiales compartidos y rastreo de transparencias
+  const transparentMaterials = [];
+  const clickableObjects = [];
+
+  function makeMat(hex, opacity = 1.0, roughness = 0.55, metalness = 0.15) {
+    const isTransp = opacity < 1.0;
+    const mat = new THREE.MeshStandardMaterial({
+      color: hex,
+      transparent: isTransp,
+      opacity: opacity,
+      roughness: roughness,
+      metalness: metalness,
+      depthWrite: !isTransp
+    });
+    if (isTransp) {
+      transparentMaterials.push({ mat, defaultOpacity: opacity });
+    }
+    return mat;
+  }
+
+  const MATS = {
+    terreno:     makeMat(0xd9825b, 1.0, 0.90, 0.02),
+    via:         makeMat(0x374151, 1.0, 0.85, 0.05),
+    marcaVia:    makeMat(0xfacc15, 1.0, 0.60, 0.05),
+    pavimento:   makeMat(0xcbd5e1, 1.0, 0.80, 0.05),
+    concreto:    makeMat(0x64748b, 1.0, 0.85, 0.05),
+    acero:       makeMat(0x1d4ed8, 1.0, 0.35, 0.65),
+    rejilla:     makeMat(0xe2e8f0, 1.0, 0.30, 0.75),
+    baghouse:    makeMat(0x0284c7, 0.42, 0.25, 0.30),
+    mangas:      makeMat(0xfde047, 1.0, 0.70, 0.05),
+    ductos:      makeMat(0x94a3b8, 1.0, 0.30, 0.70),
+    mecanica:    makeMat(0xdc2626, 1.0, 0.35, 0.50),
+    agua:        makeMat(0x06b6d4, 0.52, 0.15, 0.10),
+    tuberiaAgua: makeMat(0x0369a1, 1.0, 0.35, 0.50),
+    aireComp:    makeMat(0xd946ef, 1.0, 0.35, 0.50),
+    boquillas:   makeMat(0xf97316, 1.0, 0.30, 0.70),
+    pantallas:   makeMat(0xbae6fd, 0.24, 0.15, 0.10),
+    volqueta:    makeMat(0xeab308, 1.0, 0.35, 0.35),
+    volco:       makeMat(0x475569, 1.0, 0.45, 0.55),
+    vidrio:      makeMat(0x38bdf8, 0.45, 0.10, 0.20),
+    llantas:     makeMat(0x1e293b, 1.0, 0.85, 0.05),
+    carga:       makeMat(0x92400e, 1.0, 0.92, 0.02),
+    cargador:    makeMat(0xea580c, 1.0, 0.35, 0.35),
+    polvo:       makeMat(0xd97706, 0.55, 0.90, 0.00),
+    lodos:       makeMat(0x78350f, 1.0, 0.95, 0.00),
+    control:     makeMat(0x16a34a, 1.0, 0.35, 0.40),
+    hazUltra:    makeMat(0x4ade80, 0.30, 0.20, 0.00),
+    flujo:       makeMat(0xc026d3, 1.0, 0.35, 0.20),
+    valla:       makeMat(0x64748b, 0.40, 0.50, 0.40),
+    operario:    makeMat(0xf97316, 1.0, 0.60, 0.05),
+  };
+
+  // Funciones constructoras que traducen coordenadas CAD (x, y, z) -> Three.js (x, z, -y)
+  function addBox(parent, mat, x1, y1, z1, x2, y2, z2, equipId = null) {
+    const dx = Math.abs(x2 - x1);
+    const dy = Math.abs(y2 - y1);
+    const dz = Math.abs(z2 - z1);
+    const cx = (x1 + x2) / 2;
+    const cy = (y1 + y2) / 2;
+    const cz = (z1 + z2) / 2;
+
+    const geo = new THREE.BoxGeometry(dx, dz, dy);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(cx, cz, -cy);
+    mesh.castShadow = mat.opacity >= 0.8;
+    mesh.receiveShadow = true;
+    if (equipId) {
+      mesh.userData.equipId = equipId;
+      clickableObjects.push(mesh);
+    }
+    parent.add(mesh);
+    return mesh;
+  }
+
+  function addCylinder(parent, mat, x1, y1, z1, x2, y2, z2, r, equipId = null) {
+    const p1 = new THREE.Vector3(x1, z1, -y1);
+    const p2 = new THREE.Vector3(x2, z2, -y2);
+    const dir = new THREE.Vector3().subVectors(p2, p1);
+    const len = dir.length();
+    if (len < 0.0001) return null;
+
+    const geo = new THREE.CylinderGeometry(r, r, len, 20);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(p1).add(p2).multiplyScalar(0.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    mesh.castShadow = mat.opacity >= 0.8;
+    mesh.receiveShadow = true;
+    if (equipId) {
+      mesh.userData.equipId = equipId;
+      clickableObjects.push(mesh);
+    }
+    parent.add(mesh);
+    return mesh;
+  }
+
+  function addCone(parent, mat, xb, yb, zb, rBase, xt, yt, zt, rTop = 0.001, equipId = null) {
+    const pBase = new THREE.Vector3(xb, zb, -yb);
+    const pTop = new THREE.Vector3(xt, zt, -yt);
+    const dir = new THREE.Vector3().subVectors(pTop, pBase);
+    const len = dir.length();
+    if (len < 0.0001) return null;
+
+    const geo = new THREE.CylinderGeometry(rTop, rBase, len, 24);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(pBase).add(pTop).multiplyScalar(0.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    mesh.castShadow = mat.opacity >= 0.8;
+    mesh.receiveShadow = true;
+    if (equipId) {
+      mesh.userData.equipId = equipId;
+      clickableObjects.push(mesh);
+    }
+    parent.add(mesh);
+    return mesh;
+  }
+
+  function addSphere(parent, mat, x, y, z, r, equipId = null) {
+    const geo = new THREE.SphereGeometry(r, 16, 16);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, z, -y);
+    mesh.castShadow = mat.opacity >= 0.8;
+    if (equipId) {
+      mesh.userData.equipId = equipId;
+      clickableObjects.push(mesh);
+    }
+    parent.add(mesh);
+    return mesh;
+  }
+
+  // =========================================================================
+  // 3. CONSTRUCCIÓN DE LA MAQUETA (COINCIDENTE CON EL SCRIPT PYTHON)
+  // =========================================================================
+  const worldGroup = new THREE.Group();
+  scene.add(worldGroup);
+
+  // --- 3.1 TERRENO CON FOSO EXCAVADO Y VÍA PÚBLICA SANTA RITA ---
+  // Terreno dividido en 4 bloques alrededor del foso [21.75..34.25, -11.25..-5.75]
+  addBox(worldGroup, MATS.terreno, -8, -14, -3.0, 21.75, 14, 0.0);
+  addBox(worldGroup, MATS.terreno, 34.25, -14, -3.0, 46, 14, 0.0);
+  addBox(worldGroup, MATS.terreno, 21.75, -5.75, -3.0, 34.25, 14, 0.0);
+  addBox(worldGroup, MATS.terreno, 21.75, -14, -3.0, 34.25, -11.25, 0.0);
+  addBox(worldGroup, MATS.terreno, 21.75, -11.25, -3.0, 34.25, -5.75, -2.45);
+
+  // Vía pública barrio Santa Rita
+  addBox(worldGroup, MATS.via, 46, -14, -3.0, 54, 14, 0.0);
+  for (let y = -12; y < 12; y += 4) {
+    addBox(worldGroup, MATS.marcaVia, 49.85, y, 0.0, 50.15, y + 2, 0.02);
+  }
+  // Pavimentos interiores
+  addBox(worldGroup, MATS.pavimento, -7, -9.5, 0, 9, 3.5, PV);
+  addBox(worldGroup, MATS.pavimento, 9, -3.5, 0, 46, 3.5, PV);
+  addBox(worldGroup, MATS.concreto, -0.8, 5.4, 0, 8.4, 9.8, 0.2);
+  // Valla y postes de salida
+  addBox(worldGroup, MATS.valla, 45.5, -14, 0, 45.6, -3.7, 2.2);
+  addBox(worldGroup, MATS.valla, 45.5, 3.7, 0, 45.6, 14, 2.2);
+  addBox(worldGroup, MATS.acero, 45.4, -3.75, 0, 45.7, -3.45, 2.4);
+  addBox(worldGroup, MATS.acero, 45.4, 3.45, 0, 45.7, 3.75, 2.4);
+
+  // --- 3.2 SUBSISTEMA 1: CAMPANA DE CAPTACIÓN Y CARGADOR FRONTAL ---
+  // Campana [ID: 1]
+  [[-1.0, -2.4], [5.4, -2.4], [-1.0, 2.2], [5.4, 2.2]].forEach(([x, y]) => {
+    addBox(worldGroup, MATS.acero, x, y, PV, x + 0.2, y + 0.2, 5.2, 1);
+  });
+  addBox(worldGroup, MATS.acero, -1.1, -2.5, 5.2, 5.7, 2.5, 5.35, 1);
+  addBox(worldGroup, MATS.pantallas, -1.0, 2.2, PV, 5.6, 2.3, 5.2, 1);
+  addBox(worldGroup, MATS.pantallas, -1.0, -2.4, 4.7, 5.6, -2.3, 5.2, 1);
+  for (let i = 0; i < 6; i++) {
+    const y = -2.3 + i * 0.78;
+    addBox(worldGroup, MATS.pantallas, -1.0, y, 3.7, -0.95, y + 0.7, 5.2, 1);
+    addBox(worldGroup, MATS.pantallas, 5.55, y, 3.7, 5.6, y + 0.7, 5.2, 1);
+  }
+  addCone(worldGroup, MATS.acero, XC, 0.0, 5.35, 1.7, XC, 0.0, 6.35, 0.225, 1);
+
+  // Cargador frontal articulado (con grupo animable para brazo y cucharón)
+  const cargadorGroup = new THREE.Group();
+  worldGroup.add(cargadorGroup);
+  [-1.45, 1.45].forEach(ex => {
+    [-6.9, -3.9].forEach(yc => {
+      addCylinder(cargadorGroup, MATS.llantas, XC + ex - 0.3, yc, PV + 0.85, XC + ex + 0.3, yc, PV + 0.85, 0.85);
+    });
+  });
+  addBox(cargadorGroup, MATS.cargador, XC - 1.0, -8.0, PV + 0.9, XC + 1.0, -3.3, PV + 1.6);
+  addBox(cargadorGroup, MATS.cargador, XC - 1.1, -8.3, PV + 1.6, XC + 1.1, -6.6, PV + 2.5);
+  addBox(cargadorGroup, MATS.cargador, XC - 1.0, -6.6, PV + 1.6, XC + 1.0, -4.8, PV + 3.2);
+  addBox(cargadorGroup, MATS.vidrio, XC - 0.9, -4.8, PV + 2.0, XC + 0.9, -4.76, PV + 3.0);
+  addBox(cargadorGroup, MATS.cargador, XC - 1.1, -6.7, PV + 3.2, XC + 1.1, -4.7, PV + 3.3);
+
+  // Brazo y cucharón articulados del cargador
+  const loaderArmPivot = new THREE.Group();
+  loaderArmPivot.position.set(XC, PV + 2.0, 5.0); // pivote en CAD (XC, -5.0, PV+2.0)
+  worldGroup.add(loaderArmPivot);
+
+  [-1.25, 1.1].forEach(ex => {
+    const armGeo = new THREE.BoxGeometry(0.15, 0.22, 3.6);
+    const armMesh = new THREE.Mesh(armGeo, MATS.volco);
+    armMesh.position.set(ex - XC + 0.075, 0.95, -1.4);
+    armMesh.rotation.x = THREE.MathUtils.degToRad(34);
+    armMesh.castShadow = true;
+    loaderArmPivot.add(armMesh);
+  });
+  const bucketMesh = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.8, 1.8), MATS.volco);
+  bucketMesh.position.set(0, 1.9, -3.2);
+  bucketMesh.castShadow = true;
+  loaderArmPivot.add(bucketMesh);
+
+  const bucketLoadMesh = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.2, 1.4), MATS.carga);
+  bucketLoadMesh.position.set(0, 2.35, -3.2);
+  loaderArmPivot.add(bucketLoadMesh);
+
+  // --- 3.3 SUBSISTEMA 1: COLECTOR DE POLVO SECO (BAGHOUSE) ---
+  // Ductos Ø450 mm [ID: 2]
+  addCylinder(worldGroup, MATS.ductos, XC, 0, 6.35, XC, 0, 7.2, 0.225, 2);
+  addSphere(worldGroup, MATS.ductos, XC, 0, 7.2, 0.26, 2);
+  addCylinder(worldGroup, MATS.ductos, XC, 0, 7.2, XC, 6.1, 7.2, 0.225, 2);
+  [1.5, 3.5, 5.7].forEach(y => {
+    addCylinder(worldGroup, MATS.ductos, XC, y, 7.2, XC, y + 0.06, 7.2, 0.3, 2);
+  });
+  [2.8, 4.8].forEach(y => {
+    addBox(worldGroup, MATS.acero, XC - 0.1, y - 0.1, PV, XC + 0.1, y + 0.1, 6.97, 2);
+  });
+
+  // Patas, Carcasa transparente [ID: 3] y 25 Mangas filtrantes [ID: 4]
+  [[0.9, 6.0], [3.45, 6.0], [0.9, 8.75], [3.45, 8.75]].forEach(([x, y]) => {
+    addBox(worldGroup, MATS.acero, x, y, 0.2, x + 0.25, y + 0.25, 3.6, 3);
+  });
+  addBox(worldGroup, MATS.baghouse, 0.9, 6.0, 3.6, 3.7, 9.0, 9.0, 3);
+  addBox(worldGroup, MATS.acero, 0.9, 6.0, 7.85, 3.7, 9.0, 7.95, 4);
+  for (let ix = 0; ix < 5; ix++) {
+    for (let iy = 0; iy < 5; iy++) {
+      addCylinder(worldGroup, MATS.mangas, 1.3 + 0.5 * ix, 6.5 + 0.5 * iy, 4.6, 1.3 + 0.5 * ix, 6.5 + 0.5 * iy, 7.85, 0.11, 4);
+    }
+  }
+  addBox(worldGroup, MATS.acero, 3.7, 7.0, 5.0, 3.78, 8.0, 7.0, 3); // Puerta inspección
+
+  // Sistema limpieza por pulsos [ID: 5]
+  addCylinder(worldGroup, MATS.aireComp, XC, 6.3, 9.3, XC, 8.7, 9.3, 0.09, 5);
+  [6.5, 7.0, 7.5, 8.0, 8.5].forEach(y => {
+    addCylinder(worldGroup, MATS.mecanica, XC, y, 9.0, XC, y, 9.3, 0.13, 5);
+  });
+  addCylinder(worldGroup, MATS.aireComp, 3.3, 6.3, 9.4, 3.3, 8.7, 9.4, 0.28, 5);
+  addCylinder(worldGroup, MATS.aireComp, XC, 6.5, 9.3, 3.3, 6.5, 9.4, 0.06, 5);
+
+  // Tolva piramidal, válvula rotativa y contenedor de finos [ID: 6]
+  // Geometría piramidal exacta desde [0.9..3.7, 6.0..9.0] en Z=3.6 hasta boca [2.0..2.6, 7.2..7.8] en Z=1.6
+  const hopperGeo = new THREE.BufferGeometry();
+  const hVerts = new Float32Array([
+    // Top face (Z=3.6 -> Y_3js=3.6)
+    0.9, 3.6, -6.0,   3.7, 3.6, -6.0,   3.7, 3.6, -9.0,   0.9, 3.6, -9.0,
+    // Bottom face (Z=1.6 -> Y_3js=1.6)
+    2.0, 1.6, -7.2,   2.6, 1.6, -7.2,   2.6, 1.6, -7.8,   2.0, 1.6, -7.8
+  ]);
+  const hIdx = [
+    0, 1, 5,  0, 5, 4,
+    1, 2, 6,  1, 6, 5,
+    2, 3, 7,  2, 7, 6,
+    3, 0, 4,  3, 4, 7,
+    4, 5, 6,  4, 6, 7
+  ];
+  hopperGeo.setAttribute('position', new THREE.BufferAttribute(hVerts, 3));
+  hopperGeo.setIndex(hIdx);
+  hopperGeo.computeVertexNormals();
+  const hopperMesh = new THREE.Mesh(hopperGeo, MATS.acero);
+  hopperMesh.castShadow = true;
+  hopperMesh.userData.equipId = 6;
+  clickableObjects.push(hopperMesh);
+  worldGroup.add(hopperMesh);
+
+  addBox(worldGroup, MATS.mecanica, 2.0, 7.2, 1.15, 2.6, 7.8, 1.6, 6);
+  addCylinder(worldGroup, MATS.mecanica, 2.6, 7.5, 1.375, 3.2, 7.5, 1.375, 0.16, 6);
+  addCylinder(worldGroup, MATS.volco, XC, 7.5, 0.2, XC, 7.5, 1.1, 0.5, 6);
+  addCylinder(worldGroup, MATS.volco, XC, 7.5, 1.1, XC, 7.5, 1.2, 0.2, 6);
+
+  // Ventilador centrífugo y chimenea [ID: 7]
+  addCylinder(worldGroup, MATS.ductos, 3.7, 7.5, 8.5, 5.6, 7.5, 8.5, 0.225, 7);
+  addSphere(worldGroup, MATS.ductos, 5.6, 7.5, 8.5, 0.26, 7);
+  addCylinder(worldGroup, MATS.ductos, 5.6, 7.5, 8.5, 5.6, 7.5, 1.9, 0.225, 7);
+  addBox(worldGroup, MATS.concreto, 4.8, 6.9, 0.2, 6.8, 8.8, 0.45, 7);
+  addCylinder(worldGroup, MATS.mecanica, 5.6, 7.25, 1.1, 5.6, 7.75, 1.1, 0.75, 7);
+  addCylinder(worldGroup, MATS.mecanica, 5.6, 7.75, 1.1, 5.6, 8.55, 1.1, 0.3, 7);
+  addCylinder(worldGroup, MATS.ductos, 6.3, 7.5, 1.1, 7.6, 7.5, 1.1, 0.225, 7);
+  addCylinder(worldGroup, MATS.mecanica, 6.5, 7.5, 1.1, 7.0, 7.5, 1.1, 0.32, 7);
+  addSphere(worldGroup, MATS.ductos, 7.6, 7.5, 1.1, 0.26, 7);
+  addCylinder(worldGroup, MATS.ductos, 7.6, 7.5, 1.1, 7.6, 7.5, 9.8, 0.25, 7);
+  addCone(worldGroup, MATS.ductos, 7.6, 7.5, 9.8, 0.25, 7.6, 7.5, 10.2, 0.05, 7);
+
+  // Tablero de control Baghouse [ID: 8]
+  addBox(worldGroup, MATS.control, 3.7, 6.2, 6.0, 3.9, 6.5, 6.4, 8);
+  addBox(worldGroup, MATS.control, -0.8, 6.3, 0.2, -0.1, 7.1, 2.0, 8);
+
+  // --- 3.4 SUBSISTEMA 2: REJILLA DESPRENDEDORA Y PLATAFORMA DE LAVADO ---
+  // Rejilla [ID: 9]
+  addBox(worldGroup, MATS.concreto, 11, -2.2, PV, 17, 2.2, 0.32, 9);
+  addBox(worldGroup, MATS.acero, 11, -2.2, 0.32, 17, -2.05, 0.55, 9);
+  addBox(worldGroup, MATS.acero, 11, 2.05, 0.32, 17, 2.2, 0.55, 9);
+  for (let i = 0; i < 11; i++) {
+    const x = 11.25 + 0.52 * i;
+    addBox(worldGroup, MATS.rejilla, x, -2.0, 0.32, x + 0.14, 2.0, 0.5, 9);
+  }
+  addBox(worldGroup, MATS.concreto, 10.4, -2.2, PV, 11, 2.2, 0.2, 9);
+  addBox(worldGroup, MATS.concreto, 17, -2.2, PV, 17.6, 2.2, 0.2, 9);
+
+  // Plataforma de lavado [ID: 10]
+  addBox(worldGroup, MATS.concreto, 20, -2.6, PV, 34, 2.6, PLAT, 10);
+  addBox(worldGroup, MATS.concreto, 19.2, -2.6, PV, 20, 2.6, 0.2, 10);
+  addBox(worldGroup, MATS.concreto, 34, -2.6, PV, 34.8, 2.6, 0.2, 10);
+  addBox(worldGroup, MATS.pavimento, 20.3, -1.6, PLAT, 33.7, -0.6, 0.36, 10);
+  addBox(worldGroup, MATS.pavimento, 20.3, 0.6, PLAT, 33.7, 1.6, 0.36, 10);
+  addBox(worldGroup, MATS.rejilla, 20.3, -2.5, PLAT, 33.7, -1.7, 0.3, 10);
+  addBox(worldGroup, MATS.rejilla, 20.3, 1.7, PLAT, 33.7, 2.5, 0.3, 10);
+
+  // Pórtico y pantallas de confinamiento [ID: 11]
+  [22.0, 25.5, 29.0, 32.5].forEach(x => {
+    addBox(worldGroup, MATS.acero, x, -2.7, PLAT, x + 0.25, -2.45, 4.7, 11);
+    addBox(worldGroup, MATS.acero, x, 2.45, PLAT, x + 0.25, 2.7, 4.7, 11);
+    addBox(worldGroup, MATS.acero, x, -2.7, 4.7, x + 0.25, 2.7, 4.95, 11);
+  });
+  addBox(worldGroup, MATS.acero, 22.0, -2.7, 4.45, 32.75, -2.45, 4.7, 11);
+  addBox(worldGroup, MATS.acero, 22.0, 2.45, 4.45, 32.75, 2.7, 4.7, 11);
+  addBox(worldGroup, MATS.pantallas, 22.0, -2.72, PLAT, 32.75, -2.7, 4.45, 11);
+  addBox(worldGroup, MATS.pantallas, 22.0, 2.7, PLAT, 32.75, 2.72, 4.45, 11);
+  addBox(worldGroup, MATS.pantallas, 22.0, -2.7, 4.95, 32.75, 2.7, 5.0, 11);
+
+  // Soplantes de succión [ID: 13]
+  [24.0, 30.0].forEach(x => {
+    addBox(worldGroup, MATS.acero, x - 0.6, -0.7, 5.0, x + 0.6, 0.7, 5.25, 13);
+    addCylinder(worldGroup, MATS.ductos, x, 0, 5.25, x, 0, 5.65, 0.25, 13);
+    addCylinder(worldGroup, MATS.mecanica, x, -0.4, 5.95, x, 0.4, 5.95, 0.6, 13);
+    addCylinder(worldGroup, MATS.mecanica, x, 0.4, 5.95, x, 1.2, 5.95, 0.3, 13);
+    addCylinder(worldGroup, MATS.ductos, x, 0, 6.55, x, 0, 7.25, 0.2, 13);
+  });
+
+  // Colectores, boquillas y conos de aspersión animados [ID: 12]
+  const sprayCones = [];
+  const nozzleOrigins = []; // Puntos de emisión de gotas a presión (4-6 bar)
+
+  [-1, 1].forEach(s => {
+    addCylinder(worldGroup, MATS.tuberiaAgua, 22.3, s * 2.2, 0.6, 32.3, s * 2.2, 0.6, 0.05, 12);
+    addCylinder(worldGroup, MATS.tuberiaAgua, 22.3, s * 2.2, 1.7, 32.3, s * 2.2, 1.7, 0.05, 12);
+    addCylinder(worldGroup, MATS.tuberiaAgua, 32.3, s * 2.2, 0.6, 32.3, s * 2.2, 5.3, 0.05, 12);
+    [24.4, 27.2, 30.0].forEach(x => {
+      [[0.6, 0.95], [1.7, 1.4]].forEach(([zn, zt]) => {
+        addCylinder(worldGroup, MATS.tuberiaAgua, x, s * 2.2, zn, x, s * 1.9, zn, 0.035, 12);
+        addCone(worldGroup, MATS.boquillas, x, s * 1.9, zn, 0.07, x, s * 1.75, zn, 0.001, 12);
+        const cone = addCone(worldGroup, MATS.agua, x, s * 1.15, zt, 0.36, x, s * 1.75, zn, 0.02, 12);
+        sprayCones.push(cone);
+        // Origen CAD (x, s*1.75, zn) -> Three.js (x, zn, -s*1.75), dirección hacia el centro (-s)
+        nozzleOrigins.push({
+          pos: new THREE.Vector3(x, zn, -s * 1.75),
+          dir: new THREE.Vector3(0, zn > 1.0 ? -0.18 : 0.25, s * 1.0).normalize()
+        });
+      });
+    });
+    // Boquillas inferiores de piso hacia chasis y parte baja de llantas
+    [23.5, 26.0, 28.5, 31.0].forEach(x => {
+      const coneLow = addCone(worldGroup, MATS.agua, x, s * 0.95, 0.95, 0.28, x, s * 1.0, PLAT + 0.02, 0.02, 12);
+      sprayCones.push(coneLow);
+      nozzleOrigins.push({
+        pos: new THREE.Vector3(x, PLAT + 0.03, -s * 1.0),
+        dir: new THREE.Vector3(0, 1.0, s * 0.15).normalize()
+      });
+    });
+  });
+  addCylinder(worldGroup, MATS.tuberiaAgua, 32.3, -2.2, 5.3, 32.3, 2.2, 5.3, 0.05, 12);
+  addCylinder(worldGroup, MATS.tuberiaAgua, 35.95, -2.2, 1.2, 32.3, -2.2, 1.2, 0.07, 12);
+  addSphere(worldGroup, MATS.tuberiaAgua, 32.3, -2.2, 1.2, 0.09, 12);
+
+  // Sistema de partículas dinámicas de agua (gotas a presión 4-6 bar + escurrimiento)
+  const WATER_DROP_COUNT = 320;
+  const waterDropGeo = new THREE.SphereGeometry(0.055, 6, 6);
+  const waterDropMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85 });
+  const waterInstanced = new THREE.InstancedMesh(waterDropGeo, waterDropMat, WATER_DROP_COUNT);
+  waterInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  worldGroup.add(waterInstanced);
+
+  const waterDropsData = [];
+  for (let i = 0; i < WATER_DROP_COUNT; i++) {
+    const nozzle = nozzleOrigins[i % nozzleOrigins.length];
+    waterDropsData.push({
+      nozzle,
+      age: Math.random(),
+      speed: 5.5 + Math.random() * 4.5,
+      spreadX: (Math.random() - 0.5) * 0.55,
+      spreadY: (Math.random() - 0.5) * 0.45,
+      spreadZ: (Math.random() - 0.5) * 0.45
+    });
+  }
+  const dummyObj = new THREE.Object3D();
+
+  // --- 3.5 CANAL DE DRENAJE, SEDIMENTADOR DE 3 CÁMARAS Y BOMBA ---
+  // Canal [ID: 14]
+  addBox(worldGroup, MATS.concreto, 23.2, -5.75, 0, 24.4, -2.6, 0.06, 14);
+  addBox(worldGroup, MATS.concreto, 23.2, -5.75, 0.06, 23.32, -2.6, 0.3, 14);
+  addBox(worldGroup, MATS.concreto, 24.28, -5.75, 0.06, 24.4, -2.6, 0.3, 14);
+  const canalWaterMesh = addBox(worldGroup, MATS.agua, 23.32, -5.75, 0.06, 24.28, -2.6, 0.16, 14);
+
+  // Tanque Sedimentador 3 cámaras [ID: 15]
+  addBox(worldGroup, MATS.concreto, 21.75, -11.25, -2.45, 34.25, -5.75, -2.2, 15);
+  addBox(worldGroup, MATS.concreto, 21.75, -11.25, -2.45, 34.25, -11.0, 0.35, 15);
+  addBox(worldGroup, MATS.concreto, 21.75, -11.25, -2.45, 22.0, -5.75, 0.35, 15);
+  addBox(worldGroup, MATS.concreto, 34.0, -11.25, -2.45, 34.25, -5.75, 0.35, 15);
+  addBox(worldGroup, MATS.concreto, 21.75, -6.0, -2.45, 23.2, -5.75, 0.35, 15);
+  addBox(worldGroup, MATS.concreto, 24.4, -6.0, -2.45, 34.25, -5.75, 0.35, 15);
+  addBox(worldGroup, MATS.concreto, 23.2, -6.0, -2.45, 24.4, -5.75, -0.3, 15);
+  addBox(worldGroup, MATS.concreto, 25.9, -11.0, -2.2, 26.1, -6.0, -0.3, 15);
+  addBox(worldGroup, MATS.concreto, 29.9, -11.0, -2.2, 30.1, -6.0, -0.3, 15);
+  // Lodos decantados y lámina de agua en las 3 cámaras
+  addBox(worldGroup, MATS.lodos, 22.0, -11.0, -2.2, 25.9, -6.0, -1.6, 15);
+  addBox(worldGroup, MATS.lodos, 26.1, -11.0, -2.2, 29.9, -6.0, -1.95, 15);
+  addBox(worldGroup, MATS.agua, 22.0, -11.0, -1.6, 25.9, -6.0, -0.5, 15);
+  addBox(worldGroup, MATS.agua, 26.1, -11.0, -1.95, 29.9, -6.0, -0.5, 15);
+  addBox(worldGroup, MATS.agua, 30.1, -11.0, -2.2, 34.0, -6.0, -0.5, 15);
+
+  // Bomba y tubería de recirculación [ID: 16]
+  addBox(worldGroup, MATS.concreto, 35.1, -9.5, 0, 37.3, -7.5, 0.15, 16);
+  addCylinder(worldGroup, MATS.tuberiaAgua, 33.2, -8.5, -1.6, 33.2, -8.5, 0.65, 0.09, 16);
+  addCylinder(worldGroup, MATS.tuberiaAgua, 33.2, -8.5, 0.65, 35.4, -8.5, 0.65, 0.09, 16);
+  addCylinder(worldGroup, MATS.mecanica, 34.3, -8.5, 0.65, 34.9, -8.5, 0.65, 0.2, 16);
+  addCylinder(worldGroup, MATS.mecanica, 35.4, -8.5, 0.65, 36.2, -8.5, 0.65, 0.35, 16);
+  addCylinder(worldGroup, MATS.mecanica, 36.2, -8.5, 0.65, 37.1, -8.5, 0.65, 0.3, 16);
+  addCylinder(worldGroup, MATS.tuberiaAgua, 35.95, -8.5, 1.0, 35.95, -8.5, 1.2, 0.07, 16);
+  addSphere(worldGroup, MATS.tuberiaAgua, 35.95, -8.5, 1.2, 0.09, 16);
+  addCylinder(worldGroup, MATS.tuberiaAgua, 35.95, -8.5, 1.2, 35.95, -2.2, 1.2, 0.07, 16);
+  addSphere(worldGroup, MATS.tuberiaAgua, 35.95, -2.2, 1.2, 0.09, 16);
+  addBox(worldGroup, MATS.control, 35.7, -5.2, 1.1, 36.2, -4.7, 1.5, 16);
+
+  // --- 3.6 SENSORES HC-SR04, CASETA ESP32, INSPECCIÓN Y MONITOR PM ---
+  // Sensores ultrasónicos [ID: 17]
+  const sensorBeams = [];
+  [19.6, 36.4].forEach(x => {
+    [-1, 1].forEach(s => {
+      addCylinder(worldGroup, MATS.control, x, s * 3.0, PV, x, s * 3.0, PV + 1.3, 0.05, 17);
+      addBox(worldGroup, MATS.control, x - 0.1, s * 3.0 - 0.05, 1.3, x + 0.1, s * 3.0 + 0.05, 1.45, 17);
+      const beam = addCone(worldGroup, MATS.hazUltra, x, s * 1.3, 1.375, 0.5, x, s * 2.95, 1.375, 0.02, 17);
+      sensorBeams.push(beam);
+    });
+  });
+
+  // Caseta de control ESP32 [ID: 18]
+  addBox(worldGroup, MATS.pavimento, 38, 4.2, 0, 42, 7.2, 2.7, 18);
+  addBox(worldGroup, MATS.acero, 37.8, 4.0, 2.7, 42.2, 7.4, 2.85, 18);
+  addBox(worldGroup, MATS.vidrio, 38.5, 4.15, 1.2, 41.5, 4.2, 2.2, 18);
+  addBox(worldGroup, MATS.acero, 41.0, 4.15, 0, 41.8, 4.2, 2.0, 18);
+  addBox(worldGroup, MATS.control, 37.85, 5.2, 1.0, 38.0, 5.9, 1.6, 18);
+  addCylinder(worldGroup, MATS.control, 40.0, 5.7, 2.85, 40.0, 5.7, 5.05, 0.05, 18);
+  addSphere(worldGroup, MATS.control, 40.0, 5.7, 5.1, 0.15, 18);
+
+  // Operario con tableta y barrera de salida [ID: 19]
+  addCylinder(worldGroup, MATS.operario, 42.8, 2.3, PV, 42.8, 2.3, 1.32, 0.22, 19);
+  addSphere(worldGroup, MATS.operario, 42.8, 2.3, 1.5, 0.17, 19);
+  addBox(worldGroup, MATS.control, 42.45, 2.05, 1.0, 42.7, 2.2, 1.3, 19);
+  addBox(worldGroup, MATS.mecanica, 44.0, 3.0, 0, 44.3, 3.3, 1.2, 19);
+
+  // Brazo de barrera pivotante
+  const barrierPivot = new THREE.Group();
+  barrierPivot.position.set(44.1, 1.1, -3.15);
+  worldGroup.add(barrierPivot);
+  const barrierArm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 6.2), MATS.mecanica);
+  barrierArm.position.set(0, 0, 3.1);
+  barrierArm.castShadow = true;
+  barrierPivot.add(barrierArm);
+
+  // Monitor PM10 / PM2.5 [ID: 20]
+  addCylinder(worldGroup, MATS.control, 44.5, 4.5, 0, 44.5, 4.5, 3.0, 0.06, 20);
+  addBox(worldGroup, MATS.control, 44.3, 4.3, 3.0, 44.7, 4.7, 3.5, 20);
+
+  // Flechas de flujo vehicular
+  const arrowsGroup = new THREE.Group();
+  worldGroup.add(arrowsGroup);
+  [[-6.5, -3.0], [8.5, 10.0], [17.9, 18.9], [35.2, 37.0], [38.5, 43.0]].forEach(([xa, xb]) => {
+    addCylinder(arrowsGroup, MATS.flujo, xa, 0, PV + 0.12, xb, 0, PV + 0.12, 0.12);
+    addCone(arrowsGroup, MATS.flujo, xb, 0, PV + 0.12, 0.38, xb + 0.9, 0, PV + 0.12);
+  });
+
+  // =========================================================================
+  // 4. VOLQUETAS ANIMADAS (CICLO OPERATIVO COMPLETO) Y PARTÍCULAS DE POLVO
+  // =========================================================================
+  function createVolquetaModelWithWheels() {
+    const g = new THREE.Group();
+    g.userData.wheels = [];
+    addBox(g, MATS.volqueta, 0, -0.9, 0.85, 8.2, 0.9, 1.15);
+    addBox(g, MATS.volco, 0, -1.25, 1.15, 5.4, 1.25, 2.75);
+    const load1 = addBox(g, MATS.carga, 0.15, -1.1, 1.3, 5.25, 1.1, 2.95);
+    const load2 = addBox(g, MATS.carga, 0.8, -0.8, 2.95, 4.6, 0.8, 3.2);
+    addBox(g, MATS.volqueta, 5.4, -1.2, 2.0, 5.9, 1.2, 3.2);
+    addBox(g, MATS.volqueta, 5.95, -1.2, 1.15, 8.2, 1.2, 3.0);
+    addBox(g, MATS.vidrio, 8.2, -1.0, 1.95, 8.24, 1.0, 2.8);
+    addBox(g, MATS.vidrio, 6.3, -1.22, 2.0, 7.7, -1.2, 2.75);
+    addBox(g, MATS.vidrio, 6.3, 1.2, 2.0, 7.7, 1.22, 2.75);
+    [1.5, 2.8, 7.2].forEach(ex => {
+      [[-1.25, -0.75], [0.75, 1.25]].forEach(([ya, yb]) => {
+        const w = addCylinder(g, MATS.llantas, ex, ya, 0.55, ex, yb, 0.55, 0.55);
+        g.userData.wheels.push(w);
+      });
+    });
+    g.userData.loads = [load1, load2];
+    return g;
+  }
+
+  const volqueta1 = createVolquetaModelWithWheels();
+  volqueta1.position.set(-0.5, PV, 0);
+  worldGroup.add(volqueta1);
+
+  const volqueta2 = createVolquetaModelWithWheels();
+  volqueta2.position.set(22.8, 0.36, 0);
+  worldGroup.add(volqueta2);
+
+  // Nube dinámica de partículas PM10 / PM2.5 captadas hacia la campana
+  const dustParticles = [];
+  for (let i = 0; i < 18; i++) {
+    const r = 0.20 + Math.random() * 0.22;
+    const sp = addSphere(worldGroup, MATS.polvo, 1.5 + Math.random() * 1.6, -0.6 + Math.random() * 1.2, 3.2 + Math.random() * 1.8, r);
+    sp.userData.phase = Math.random() * Math.PI * 2;
+    sp.userData.speed = 0.8 + Math.random() * 0.7;
+    dustParticles.push(sp);
+  }
+
+  // =========================================================================
+  // 5. DATOS DE EQUIPOS, ETIQUETAS 3D E INTERACTIVIDAD
+  // =========================================================================
+  const EQUIPMENT_DATA = [
+    { id: 1,  sub: "Subsistema 1 • Baghouse", name: "Campana de captación", pos: [2.3, 5.6, 2.2], desc: "Estructura metálica con cortinas de lámina traslúcida sobre el punto de transferencia cargador–volqueta. Limita el viento y encauza la nube de polvo." },
+    { id: 2,  sub: "Subsistema 1 • Baghouse", name: "Red de ductos Ø450 mm", pos: [2.3, 7.4, -3.2], desc: "Conductos galvanizados con bridas y soportes estructurales diseñados para transportar 10.800 m³/h sin sedimentación interna." },
+    { id: 3,  sub: "Subsistema 1 • Baghouse", name: "Carcasa de filtración", pos: [0.9, 8.2, -6.0], desc: "Cámara metálica que separa el aire sucio del aire filtrado. Se muestra semitransparente para visualizar el arreglo interno de mangas." },
+    { id: 4,  sub: "Subsistema 1 • Baghouse", name: "Mangas filtrantes (5×5)", pos: [2.3, 6.2, -7.5], desc: "25 mangas de tela técnica con jaulas metálicas internas. Alcanzan una eficiencia de filtración del 99% al 99.9% en partículas finas." },
+    { id: 5,  sub: "Subsistema 1 • Baghouse", name: "Limpieza por pulsos", pos: [2.3, 9.6, -7.5], desc: "Sistema Pulse-Jet con tanque de aire comprimido y válvulas de diafragma que desprenden periódicamente la torta de polvo de las mangas." },
+    { id: 6,  sub: "Subsistema 1 • Baghouse", name: "Tolva y descarga de finos", pos: [2.3, 2.2, -7.5], desc: "Tolva piramidal con válvula rotativa que descarga el polvo seco hacia un contenedor cerrado para su caracterización y manejo controlado." },
+    { id: 7,  sub: "Subsistema 1 • Baghouse", name: "Ventilador y chimenea", pos: [7.6, 8.5, -7.5], desc: "Ventilador centrífugo de extracción con motor y silenciador que vence las pérdidas de presión del sistema y descarga aire limpio." },
+    { id: 8,  sub: "Subsistema 1 • Baghouse", name: "Tablero de control", pos: [-0.5, 2.2, -6.7], desc: "Supervisa la presión diferencial de las mangas, el arranque del ventilador y los ciclos automáticos de limpieza por pulso." },
+    { id: 9,  sub: "Subsistema 2 • Lavado", name: "Rejilla desprendedora", pos: [14.0, 0.8, 0.0], desc: "Módulo metálico previo con barrotes en relieve que desprende piedras y lodo grueso atrapado en las bandas de rodadura." },
+    { id: 10, sub: "Subsistema 2 • Lavado", name: "Plataforma de lavado", pos: [27.0, 0.5, 2.2], desc: "Losa de concreto reforzado diseñada para cargas por eje de volquetas dobletroque, con rampas de acceso y rejillas de drenaje." },
+    { id: 11, sub: "Subsistema 2 • Lavado", name: "Pórtico y pantallas", pos: [27.2, 5.1, 2.5], desc: "Estructura metálica con pantallas laterales y superiores de confinamiento que evitan la proyección de agua y sólidos al exterior." },
+    { id: 12, sub: "Subsistema 2 • Lavado", name: "Colectores y boquillas", pos: [27.2, 1.8, 2.2], desc: "Tuberías laterales e inferiores con boquillas de aspersión operando entre 4 y 6 bar hacia llantas, guardabarros y chasis." },
+    { id: 13, sub: "Subsistema 2 • Lavado", name: "Soplantes de succión", pos: [30.0, 7.3, 0.0], desc: "Equipos montados sobre el pórtico para apoyo en control de aerosol y limpieza de la carrocería antes de salir." },
+    { id: 14, sub: "Subsistema 2 • Lavado", name: "Canal de drenaje", pos: [23.8, 0.4, 4.2], desc: "Canaleta en concreto con rejillas que recoge el agua cargada de finos desde la plataforma y la conduce por gravedad al sedimentador." },
+    { id: 15, sub: "Subsistema 2 • Lavado", name: "Tanque sedimentador (3 cámaras)", pos: [28.0, 0.5, 8.5], desc: "Depósito subterráneo de concreto con tabiques divisorios para decantación de sólidos por gravedad y separación de agua clara." },
+    { id: 16, sub: "Subsistema 2 • Lavado", name: "Bomba y recirculación", pos: [36.0, 1.2, 8.5], desc: "Electrobomba centrífuga con filtro y electroválvula que recupera el agua clarificada de la tercera cámara hacia los aspersores." },
+    { id: 17, sub: "Subsistema 3 • Control IoT", name: "Sensores ultrasónicos HC-SR04", pos: [19.6, 1.7, 2.8], desc: "Detectan automáticamente la presencia y paso de las volquetas para activar y temporizar el ciclo de lavado sin desperdicio de agua." },
+    { id: 18, sub: "Subsistema 3 • Control IoT", name: "Caseta de control ESP32", pos: [40.0, 5.2, -5.7], desc: "Aloja el microcontrolador ESP32-WROOM, conectividad IoT y respaldo para la aplicación digital de trazabilidad operativa." },
+    { id: 19, sub: "Subsistema 3 • Control IoT", name: "Inspección digital y barrera", pos: [42.8, 1.9, -2.3], desc: "Operario verifica el estado de llantas/chasis, toma evidencia fotográfica en la app y autoriza la apertura de la barrera de salida." },
+    { id: 20, sub: "Subsistema 3 • Control IoT", name: "Monitor PM10 / PM2.5", pos: [44.5, 3.6, -4.5], desc: "Estación de monitoreo ambiental en el corredor de salida hacia el barrio Santa Rita para verificar el cumplimiento de emisiones." }
+  ];
+
+  const labelsLayer = document.getElementById('labels-layer');
+  const equipmentListEl = document.getElementById('equipment-list');
+  const infoCard = document.getElementById('info-card');
+  const labelElements = [];
+
+  function selectEquipment(id) {
+    const item = EQUIPMENT_DATA.find(e => e.id === id);
+    if (!item) return;
+
+    document.getElementById('card-subsys').textContent = item.sub;
+    document.getElementById('card-title').textContent = `[${item.id}] ${item.name}`;
+    document.getElementById('card-desc').textContent = item.desc;
+    infoCard.classList.remove('hidden');
+
+    labelElements.forEach(({ el, data }) => {
+      el.classList.toggle('active', data.id === id);
+    });
+  }
+
+  EQUIPMENT_DATA.forEach(item => {
+    // Crear etiqueta flotante en 3D
+    const el = document.createElement('div');
+    el.className = 'label-3d';
+    el.innerHTML = `<span class="label-num">${item.id}</span><span>${item.name}</span>`;
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      selectEquipment(item.id);
+    });
+    labelsLayer.appendChild(el);
+    labelElements.push({ el, data: item, vec: new THREE.Vector3(...item.pos) });
+
+    // Crear fila en el índice lateral
+    const btn = document.createElement('button');
+    btn.className = 'w-full text-left px-2.5 py-1.5 rounded bg-slate-800/50 hover:bg-slate-700/80 text-slate-300 hover:text-white flex items-center gap-2 transition';
+    btn.innerHTML = `<span class="text-amber-400 font-bold w-5">${item.id}.</span><span class="truncate">${item.name}</span>`;
+    btn.addEventListener('click', () => {
+      selectEquipment(item.id);
+      targetCamPos.set(item.pos[0] + 6, item.pos[1] + 7, item.pos[2] + 9);
+      targetLookAt.set(item.pos[0], item.pos[1], item.pos[2]);
+      isTransitioningCam = true;
+    });
+    equipmentListEl.appendChild(btn);
+  });
+
+  // Clic directo sobre mallas 3D con Raycaster
+  const raycaster = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
+  renderer.domElement.addEventListener('pointerdown', (e) => {
+    const rect = renderer.domElement.getBoundingClientRect();
+    pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    const hits = raycaster.intersectObjects(clickableObjects, false);
+    if (hits.length > 0 && hits[0].object.userData.equipId) {
+      selectEquipment(hits[0].object.userData.equipId);
+    }
+  });
+
+  // =========================================================================
+  // 6. CONTROLES DE CÁMARA Y UI
+  // =========================================================================
+  const CAMERA_PRESETS = {
+    se:     { pos: [16, 36, 48],   target: [20, 1.5, 0] },
+    cargue: { pos: [-7, 13, 14],   target: [2.5, 3.5, -3.5] },
+    lavado: { pos: [21, 16, 20],   target: [27.5, 1.5, 2.5] },
+    control:{ pos: [35, 11, 14],   target: [42.0, 2.0, -2.5] },
+    top:    { pos: [21, 64, 0.01], target: [21, 0, 0] }
+  };
+
+  let isTransitioningCam = false;
+  const targetCamPos = new THREE.Vector3(16, 36, 48);
+  const targetLookAt = new THREE.Vector3(20, 1.5, 0);
+
+  document.querySelectorAll('.cam-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const preset = CAMERA_PRESETS[btn.dataset.cam];
+      if (!preset) return;
+      targetCamPos.set(...preset.pos);
+      targetLookAt.set(...preset.target);
+      isTransitioningCam = true;
+    });
+  });
+
+  controls.addEventListener('start', () => { isTransitioningCam = false; });
+
+  // Panel lateral y botones
+  const sidePanel = document.getElementById('side-panel');
+  document.getElementById('toggle-panel-btn').addEventListener('click', () => {
+    sidePanel.classList.toggle('translate-x-[110%]');
+  });
+  document.getElementById('close-panel-btn').addEventListener('click', () => {
+    sidePanel.classList.add('translate-x-[110%]');
+  });
+  document.getElementById('close-card-btn').addEventListener('click', () => {
+    infoCard.classList.add('hidden');
+    labelElements.forEach(({ el }) => el.classList.remove('active'));
+  });
+
+  // Toggles de capas
+  let showLabels = true;
+  document.getElementById('chk-labels').addEventListener('change', (e) => {
+    showLabels = e.target.checked;
+    labelsLayer.style.display = showLabels ? 'block' : 'none';
+  });
+
+  document.getElementById('chk-transp').addEventListener('change', (e) => {
+    const isTransp = e.target.checked;
+    transparentMaterials.forEach(({ mat, defaultOpacity }) => {
+      mat.transparent = isTransp;
+      mat.opacity = isTransp ? defaultOpacity : 1.0;
+      mat.depthWrite = !isTransp;
+      mat.needsUpdate = true;
+    });
+  });
+
+  document.getElementById('chk-arrows').addEventListener('change', (e) => {
+    arrowsGroup.visible = e.target.checked;
+  });
+
+  // Controles de animación
+  let isPlaying = true;
+  let simSpeed = 1.0;
+  const speeds = [1.0, 2.0, 0.5];
+  let speedIdx = 0;
+
+  const btnPlay = document.getElementById('btn-play-pause');
+  btnPlay.addEventListener('click', () => {
+    isPlaying = !isPlaying;
+    btnPlay.textContent = isPlaying ? 'Pausar' : 'Reanudar';
+    btnPlay.className = isPlaying
+      ? 'px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-semibold transition'
+      : 'px-2.5 py-1 rounded-md bg-amber-600 hover:bg-amber-500 text-white font-semibold transition';
+  });
+
+  const btnSpeed = document.getElementById('btn-speed');
+  btnSpeed.addEventListener('click', () => {
+    speedIdx = (speedIdx + 1) % speeds.length;
+    simSpeed = speeds[speedIdx];
+    btnSpeed.textContent = `${simSpeed.toFixed(1)}x`;
+  });
+
+  let forceWash = false;
+  const btnForceWash = document.getElementById('btn-force-wash');
+  btnForceWash.addEventListener('click', () => {
+    forceWash = !forceWash;
+    btnForceWash.textContent = forceWash ? '💦 Lavado: ON' : '💦 Lavado: Auto';
+    btnForceWash.className = forceWash
+      ? 'px-2.5 py-1 rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold transition shadow-lg shadow-sky-500/30'
+      : 'px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white font-semibold transition';
+  });
+
+  // =========================================================================
+  // 7. BUCLE DE ANIMACIÓN DEL PROCESO INTEGRADO
+  // =========================================================================
+  const phaseLabel = document.getElementById('phase-label');
+  const clock = new THREE.Clock();
+  let simTime = 0;
+  let prevV1X = -0.5;
+  let prevV2X = 22.8;
+
+  function updateSimulation(dt) {
+    simTime = (simTime + dt * simSpeed) % 24.0; // Ciclo completo de 24 segundos
+
+    // Trayectoria Volqueta 1:
+    // 0..5s: Cargue bajo campana (X = -0.5)
+    // 5..10s: Avance sobre rejilla desprendedora (X = -0.5 -> 22.8)
+    // 10..17s: Lavado de llantas y chasis en plataforma (X = 22.8 -> 26.5)
+    // 17..24s: Inspección digital, apertura de barrera y salida hacia Santa Rita (X = 26.5 -> 45.0)
+    let v1X = -0.5;
+    let v1Y = PV;
+    let isLoading = false;
+    let isWashing = false;
+    let barrierOpen = false;
+
+    if (simTime < 5.0) {
+      v1X = -0.5;
+      isLoading = true;
+      phaseLabel.textContent = "1. Cargue bajo campana (Extracción Baghouse)";
+    } else if (simTime < 10.0) {
+      const u = (simTime - 5.0) / 5.0;
+      v1X = THREE.MathUtils.lerp(-0.5, 22.8, u);
+      v1Y = (v1X > 10.4 && v1X < 17.6) ? 0.50 : PV;
+      phaseLabel.textContent = "2A. Paso por rejilla desprendedora";
+    } else if (simTime < 17.0) {
+      const u = (simTime - 10.0) / 7.0;
+      v1X = THREE.MathUtils.lerp(22.8, 26.5, u);
+      v1Y = 0.36;
+      isWashing = true;
+      phaseLabel.textContent = "2B. Lavado a presión (4–6 bar) y sedimentación";
+    } else {
+      const u = (simTime - 17.0) / 7.0;
+      v1X = THREE.MathUtils.lerp(26.5, 45.0, u);
+      v1Y = v1X < 34.8 ? 0.36 : PV;
+      barrierOpen = u > 0.30;
+      phaseLabel.textContent = "3. Inspección App / IoT y salida vía Santa Rita";
+    }
+
+    volqueta1.position.set(v1X, v1Y, 0);
+    // Mostrar carga pétrea en volqueta 1 después de los primeros 2.5s de cargue
+    volqueta1.userData.loads.forEach(m => { m.visible = simTime > 2.5; });
+    const dx1 = v1X >= prevV1X ? (v1X - prevV1X) : 0;
+    volqueta1.userData.wheels.forEach(w => { w.rotation.z -= dx1 / 0.55; });
+    prevV1X = v1X;
+
+    // Volqueta 2 desfasada medio ciclo para mantener flujo continuo
+    const t2 = (simTime + 12.0) % 24.0;
+    let v2X = -0.5;
+    let v2Y = PV;
+    if (t2 < 5.0) {
+      v2X = -0.5;
+      isLoading = true;
+    } else if (t2 < 10.0) {
+      v2X = THREE.MathUtils.lerp(-0.5, 22.8, (t2 - 5.0) / 5.0);
+      v2Y = (v2X > 10.4 && v2X < 17.6) ? 0.50 : PV;
+    } else if (t2 < 17.0) {
+      v2X = THREE.MathUtils.lerp(22.8, 26.5, (t2 - 10.0) / 7.0);
+      v2Y = 0.36;
+      isWashing = true;
+    } else {
+      const u2 = (t2 - 17.0) / 7.0;
+      v2X = THREE.MathUtils.lerp(26.5, 45.0, u2);
+      v2Y = v2X < 34.8 ? 0.36 : PV;
+      if (u2 > 0.30) barrierOpen = true;
+    }
+
+    volqueta2.position.set(v2X, v2Y, 0);
+    volqueta2.userData.loads.forEach(m => { m.visible = t2 > 2.5; });
+    const dx2 = v2X >= prevV2X ? (v2X - prevV2X) : 0;
+    volqueta2.userData.wheels.forEach(w => { w.rotation.z -= dx2 / 0.55; });
+    prevV2X = v2X;
+
+    const activeWash = isWashing || forceWash;
+
+    // Animación del brazo del cargador frontal
+    const armAngle = isLoading ? Math.sin(simTime * 2.5) * 0.14 : -0.18;
+    loaderArmPivot.rotation.x = armAngle;
+
+    // Animación de partículas de polvo captadas hacia el ducto
+    dustParticles.forEach(sp => {
+      sp.visible = isLoading;
+      if (isLoading) {
+        sp.userData.phase += dt * sp.userData.speed * 2.4;
+        const progress = (sp.userData.phase % 1.0);
+        sp.position.y = THREE.MathUtils.lerp(3.1, 5.4, progress);
+        sp.position.x = THREE.MathUtils.lerp(2.0 + Math.sin(sp.userData.phase * 4) * 0.9, XC, progress);
+        sp.position.z = THREE.MathUtils.lerp(0.8 * Math.cos(sp.userData.phase * 3), 0.0, progress);
+        const s = 1.0 - progress * 0.45;
+        sp.scale.set(s, s, s);
+      }
+    });
+
+    // Animación de conos de aspersión y gotas de agua a presión (4-6 bar)
+    sprayCones.forEach((cone, idx) => {
+      cone.visible = activeWash;
+      if (activeWash) {
+        const pulse = 0.90 + Math.sin(simTime * 22 + idx) * 0.14;
+        cone.scale.set(pulse, 1.0, pulse);
+      }
+    });
+
+    waterInstanced.visible = activeWash;
+    if (activeWash) {
+      for (let i = 0; i < WATER_DROP_COUNT; i++) {
+        const d = waterDropsData[i];
+        d.age += dt * simSpeed * 2.6;
+        if (d.age > 1.0) d.age -= 1.0;
+
+        const t = d.age;
+        const dist = t * 1.45; // Alcance hasta las llantas y chasis (~1.45 m)
+        const px = d.nozzle.pos.x + (d.nozzle.dir.x + d.spreadX * t) * dist;
+        const py = Math.max(PLAT + 0.02, d.nozzle.pos.y + (d.nozzle.dir.y + d.spreadY * t) * dist - 1.8 * t * t);
+        const pz = d.nozzle.pos.z + (d.nozzle.dir.z + d.spreadZ * t) * dist;
+
+        dummyObj.position.set(px, py, pz);
+        const dropScale = t < 0.75 ? (0.8 + t * 0.5) : (1.5 - t);
+        dummyObj.scale.set(dropScale, dropScale, dropScale);
+        dummyObj.updateMatrix();
+        waterInstanced.setMatrixAt(i, dummyObj.matrix);
+      }
+      waterInstanced.instanceMatrix.needsUpdate = true;
+    }
+
+    // Nivel de lámina de agua en el canal de drenaje hacia el sedimentador
+    canalWaterMesh.scale.y = activeWash ? (1.0 + Math.sin(simTime * 12) * 0.15) : 0.35;
+
+    // Animación de sensores ultrasónicos y barrera de salida
+    sensorBeams.forEach((beam, idx) => {
+      const pulse = activeWash ? (1.05 + Math.sin(simTime * 16 + idx) * 0.22) : (0.85 + Math.sin(simTime * 10 + idx) * 0.15);
+      beam.scale.set(pulse, 1.0, pulse);
+    });
+
+    const targetBarrierRot = barrierOpen ? -Math.PI / 2.2 : 0;
+    barrierPivot.rotation.x = THREE.MathUtils.lerp(barrierPivot.rotation.x, targetBarrierRot, 0.12);
+  }
+
+  function updateLabelsPosition() {
+    if (!showLabels) return;
+    const widthHalf = container.clientWidth / 2;
+    const heightHalf = container.clientHeight / 2;
+
+    labelElements.forEach(({ el, vec }) => {
+      const projected = vec.clone().project(camera);
+      // Ocultar si queda detrás de la cámara
+      if (projected.z > 1) {
+        el.style.display = 'none';
+        return;
+      }
+      const x = (projected.x * widthHalf) + widthHalf;
+      const y = -(projected.y * heightHalf) + heightHalf;
+      el.style.display = 'flex';
+      el.style.left = `${x}px`;
+      el.style.top = `${y}px`;
+    });
+  }
+
+  function animate() {
+    requestAnimationFrame(animate);
+    const dt = Math.min(clock.getDelta(), 0.1);
+
+    if (isPlaying) {
+      updateSimulation(dt);
+    }
+
+    if (isTransitioningCam) {
+      camera.position.lerp(targetCamPos, 0.08);
+      controls.target.lerp(targetLookAt, 0.08);
+      if (camera.position.distanceTo(targetCamPos) < 0.15) {
+        isTransitioningCam = false;
+      }
+    }
+
+    controls.update();
+    updateLabelsPosition();
+    renderer.render(scene, camera);
+  }
+
+  // Redimensionamiento fluido
+  window.addEventListener('resize', () => {
+    camera.aspect = container.clientWidth / container.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(container.clientWidth, container.clientHeight);
+  });
+
+  window.onload = () => {
+    animate();
+  };
+</script>
+</body>
+</html>
